@@ -57,7 +57,8 @@ function App() {
   const [suggestion,setSuggestion] = useState([]);
   const [saved,setSaved] = useState(false);
   const [chatInput,setChatInput] = useState('');
-  const [chat,setChat] = useState([{role:'assistant',text:'Tell me where you are going and the vibe you want. I’ll build a look from your closet.'}]);
+  const [chatBusy,setChatBusy] = useState(false);
+  const [chat,setChat] = useState([{role:'assistant',text:'Hi! I’m your AI stylist. Ask me what to wear, how to combine colours, or how to style pieces in your closet.'}]);
   const fileRef = useRef(null);
 
   useEffect(() => {
@@ -190,17 +191,33 @@ function App() {
     }).select().single();
     if (!error) { setOutfits(prev=>[data,...prev]); setSaved(true); }
   }
-  function sendChat(e) {
-    e.preventDefault(); if(!chatInput.trim()) return;
+  async function sendChat(e) {
+    e.preventDefault();
     const prompt = chatInput.trim();
-    setChat(prev=>[...prev,{role:'user',text:prompt}]); setChatInput('');
-    const lower = prompt.toLowerCase();
-    const matched = situations.find(s=>lower.includes(s.toLowerCase())) || 'Everyday';
-    setSituation(matched);
-    const answer = items.length < 3
-      ? 'Add a few more pieces first — ideally a top, a bottom and shoes. Then I can mix a complete look from your actual wardrobe.'
-      : 'I can make a closet-only suggestion for that. I’ve set the situation to ' + matched + '. Open Outfit planner and tap Create my look to see a combination from your saved pieces. This preview uses your closet categories; live trend research will be connected in a later version.';
-    setTimeout(()=>setChat(prev=>[...prev,{role:'assistant',text:answer}]),250);
+    if (!prompt || chatBusy) return;
+    const history = [...chat.slice(1).map(m => ({role:m.role,content:m.text})), {role:'user',content:prompt}];
+    setChat(prev=>[...prev,{role:'user',text:prompt}]);
+    setChatInput('');
+    setChatBusy(true);
+    try {
+      const {data,error} = await supabase.functions.invoke('wordorw-stylist', {
+        body: {
+          messages: history,
+          learningPrompt: stylePrompt,
+          wardrobe: items.map(item => ({
+            name:item.name, category:item.category, type:item.item_type,
+            colour:item.color, occasion:item.wear_type, audience:item.audience
+          }))
+        }
+      });
+      if (error) throw error;
+      if (data?.error) throw new Error(data.error);
+      setChat(prev=>[...prev,{role:'assistant',text:data?.reply || 'I could not create a reply. Please try again.'}]);
+    } catch (err) {
+      setChat(prev=>[...prev,{role:'assistant',text:err.message || 'The AI stylist is temporarily unavailable. Please try again.'}]);
+    } finally {
+      setChatBusy(false);
+    }
   }
 
   if (!supabase) return <div className="setup-screen"><div className="brand-mark">W<span>.</span></div><h1>Connect your wardrobe</h1><p>Add your Supabase publishable key to Vercel environment variables to activate sign-in and cloud storage.</p><code>VITE_SUPABASE_ANON_KEY</code></div>;
@@ -223,11 +240,11 @@ function App() {
         <div className="category-tabs">{categories.map(c=><button key={c} className={activeCategory===c?'active':''} onClick={()=>setActiveCategory(c)}>{c}</button>)}</div>
         {visibleItems.length ? <div className="clothes-grid">{visibleItems.map(item=><article className="clothing-card" key={item.id}><div className="clothing-photo"><img src={imageUrls[item.id] || fallbackImage} alt={item.name}/><button className="delete-btn" onClick={()=>deleteItem(item)} title="Delete item"><Trash2 size={15}/></button></div><div className="clothing-meta"><strong>{item.name}</strong><span>{item.item_type || item.category} · {item.color || 'Colour not set'}</span><span>{item.size ? 'Size '+item.size+' · ' : ''}{item.wear_type || 'Casual'} · {item.audience || 'Both'}</span></div></article>)}</div> : <div className="empty-state"><div className="empty-icon"><Shirt size={32}/></div><h3>{items.length?'No pieces in this category':'Your closet is waiting'}</h3><p>{items.length?'Try another filter or search term.':'Add a photo of a shirt, jacket, shoes or anything you own.'}</p><button className="primary" onClick={resetAdd}><Plus size={17}/> Add your first piece</button></div>}
       </section>}
-      {tab==='Planner' && <section className="planner-view"><div className="page-heading"><div><p className="eyebrow">THE PERSONAL STYLIST</p><h1>Build a look</h1><p className="muted">Only pieces already in your closet.</p></div><span className="round-spark"><Sparkles/></span></div><div className="planner-panel"><label className="field-label">WHAT'S THE PLAN?</label><div className="choice-grid">{situations.map(s=><button key={s} className={situation===s?'selected':''} onClick={()=>{setSituation(s);setSuggestion([]);}}>{s}</button>)}</div><label className="field-label space-top">PICK YOUR VIBE</label><div className="style-pills">{styles.map(s=><button key={s} className={style===s?'selected':''} onClick={()=>{setStyle(s);setSuggestion([]);}}>{s}</button>)}</div><button className="primary wide" onClick={createSuggestion} disabled={!items.length}><Sparkles size={18}/> Create my look</button>{!items.length&&<p className="hint">Add at least a few clothing pieces to get started.</p>}</div>
+      {tab==='Planner' && <section className="planner-view"><div className="page-heading"><div><p className="eyebrow">THE PERSONAL STYLIST</p><h1>Build a look</h1><p className="muted">Only pieces already in your closet.</p><button className="text-link" onClick={()=>setTab('Stylist')}><MessageCircle size={16}/> Chat with AI stylist</button></div><span className="round-spark"><Sparkles/></span></div><div className="planner-panel"><label className="field-label">WHAT'S THE PLAN?</label><div className="choice-grid">{situations.map(s=><button key={s} className={situation===s?'selected':''} onClick={()=>{setSituation(s);setSuggestion([]);}}>{s}</button>)}</div><label className="field-label space-top">PICK YOUR VIBE</label><div className="style-pills">{styles.map(s=><button key={s} className={style===s?'selected':''} onClick={()=>{setStyle(s);setSuggestion([]);}}>{s}</button>)}</div><button className="primary wide" onClick={createSuggestion} disabled={!items.length}><Sparkles size={18}/> Create my look</button>{!items.length&&<p className="hint">Add at least a few clothing pieces to get started.</p>}</div>
         {suggestion.length>0 && <div className="look-result"><div className="look-title"><div><p className="eyebrow">YOUR OUTFIT EDIT</p><h2>{style} for {situation.toLowerCase()}</h2></div><button className="icon-btn" onClick={createSuggestion}><WandSparkles size={19}/></button></div><div className="look-grid">{suggestion.map(item=><div className="look-item" key={item.id}><img src={imageUrls[item.id]||fallbackImage} alt={item.name}/><div><strong>{item.name}</strong><small>{item.category}</small></div></div>)}</div><p className="look-note">A mix built from {suggestion.length} piece{suggestion.length===1?'':'s'} in your wardrobe. Try swapping pieces to make it your own.</p><button className="primary wide" onClick={saveOutfit} disabled={saved}>{saved?<><Check size={18}/> Saved to outfits</>:<><Bookmark size={18}/> Save this outfit</>}</button></div>}
         <div className="note-strip"><CloudSun size={20}/><span>Weather-aware styling and live trend inspiration are next on the roadmap.</span></div>
       </section>}
-      {tab==='Stylist' && <section className="chat-view"><div className="page-heading"><div><p className="eyebrow">YOUR STYLE COMPANION</p><h1>Ask your stylist</h1><p className="muted">Tell me the occasion and the vibe.</p></div><span className="round-spark"><MessageCircle/></span></div><div className="chat-window">{chat.map((m,i)=><div className={'chat-bubble '+m.role} key={i}>{m.text}</div>)}</div><form className="chat-form" onSubmit={sendChat}><input value={chatInput} onChange={e=>setChatInput(e.target.value)} placeholder="e.g. Outfit for a dinner…"/><button className="primary" aria-label="Send"><ArrowRight size={18}/></button></form><p className="hint">Stylist chat is a guided preview; connect an AI model to enable open-ended AI styling and live trend research.</p></section>}
+      {tab==='Stylist' && <section className="chat-view"><div className="page-heading"><div><p className="eyebrow">YOUR STYLE COMPANION</p><h1>Ask your stylist</h1><p className="muted">Tell me the occasion and the vibe.</p></div><span className="round-spark"><MessageCircle/></span></div><div className="chat-window">{chat.map((m,i)=><div className={'chat-bubble '+m.role} key={i}>{m.text}</div>)}</div><form className="chat-form" onSubmit={sendChat}><input value={chatInput} onChange={e=>setChatInput(e.target.value)} disabled={chatBusy} placeholder="Ask your AI stylist…"/><button className="primary" aria-label="Send" disabled={chatBusy||!chatInput.trim()}>{chatBusy?<LoaderCircle className="spin" size={18}/>:<ArrowRight size={18}/>}</button></form><p className="hint">AI suggestions use your saved clothing details. Avoid sharing private or sensitive information in chat.</p></section>}
       {tab==='Settings' && <section className="settings-view"><div className="page-heading"><div><p className="eyebrow">LEARN & EXPLORE</p><h1>Style settings</h1><p className="muted">Teach your stylist what you want to learn.</p></div><span className="round-spark"><Sparkles/></span></div><div className="planner-panel"><label className="field-label">YOUR STYLE-LEARNING PROMPT</label><p className="settings-help">Write what you want the stylist to teach you: new trends, colour pairings, clothing types, styling ideas and outfit inspiration.</p><textarea className="style-prompt" value={stylePrompt} onChange={e=>{setStylePrompt(e.target.value);setPromptSaved(false);}} placeholder="Example: Teach me current streetwear trends and colour combinations…"/><div className="prompt-examples"><span className="field-label">TRY A STARTER PROMPT</span><button type="button" onClick={()=>{setStylePrompt('Teach me current streetwear trends, trending colours and easy outfit combinations using my own wardrobe. Explain each look in simple steps.');setPromptSaved(false);}}>Streetwear trends</button><button type="button" onClick={()=>{setStylePrompt('Teach me colour theory for outfits. Show which colours work together and build combinations using clothes saved in my closet.');setPromptSaved(false);}}>Colour combinations</button><button type="button" onClick={()=>{setStylePrompt('Teach me how to style my jackets, shirts, hoodies and shoes for casual, formal, college and party situations using only my closet.');setPromptSaved(false);}}>How to style my clothes</button></div><button className="primary wide" disabled={settingsBusy||!stylePrompt.trim()} onClick={async()=>{setSettingsBusy(true);const {error}=await supabase.from('user_style_settings').upsert({user_id:session.user.id,learning_prompt:stylePrompt.trim(),updated_at:new Date().toISOString()});setSettingsBusy(false);if(!error)setPromptSaved(true);}}>{settingsBusy?'Saving…':promptSaved?<><Check size={17}/> Prompt saved</>:<><Bookmark size={17}/> Save learning prompt</>}</button><p className="hint">Your prompt is saved to your account. Live AI trend lessons and answers need an AI provider connection; this settings feature currently stores your instructions for that stylist.</p></div><button className="secondary wide" onClick={()=>setTab('Profile')}>Back to profile</button></section>}
       {tab==='Profile' && <section className="profile-view"><p className="eyebrow">YOUR ACCOUNT</p><h1>Profile</h1><div className="profile-card"><div className="avatar">{(session.user.email||'W')[0].toUpperCase()}</div><div><strong>{session.user.email}</strong><span>Wordorw member</span></div></div><div className="settings-row"><span>Wardrobe pieces</span><strong>{items.length}</strong></div><div className="settings-row"><span>Saved outfits</span><strong>{outfits.length}</strong></div><button className="secondary wide" onClick={()=>setTab('Settings')}><Sparkles size={17}/> Style learning settings</button><button className="secondary wide" onClick={signOut}><LogOut size={17}/> Sign out</button></section>}
     </main>
