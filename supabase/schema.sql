@@ -45,3 +45,35 @@ drop policy if exists "Users update their own closet images" on storage.objects;
 create policy "Users update their own closet images" on storage.objects for update to authenticated using (bucket_id='closet-images' and (storage.foldername(name))[1]=(select auth.uid())::text) with check (bucket_id='closet-images' and (storage.foldername(name))[1]=(select auth.uid())::text);
 drop policy if exists "Users delete their own closet images" on storage.objects;
 create policy "Users delete their own closet images" on storage.objects for delete to authenticated using (bucket_id='closet-images' and (storage.foldername(name))[1]=(select auth.uid())::text);
+
+-- Extended clothing metadata and personal style learning prompt.
+alter table public.wardrobe_items
+  add column if not exists item_type text not null default 'T-shirt',
+  add column if not exists size text,
+  add column if not exists wear_type text not null default 'Casual';
+alter table public.wardrobe_items
+  drop constraint if exists wardrobe_items_item_type_check;
+alter table public.wardrobe_items
+  add constraint wardrobe_items_item_type_check check (item_type in (
+    'T-shirt','Shirt','Polo shirt','Jeans','Trousers','Shorts','Shoes','Sneakers',
+    'Boots','Sandals','Jacket','Leather jacket','Hoodie','Sweatshirt','Sweater',
+    'Coat','Blazer','Dress','Kurta','Accessories','Other'
+  ));
+alter table public.wardrobe_items
+  drop constraint if exists wardrobe_items_wear_type_check;
+alter table public.wardrobe_items
+  add constraint wardrobe_items_wear_type_check check (wear_type in (
+    'Casual','Formal','Home','Sports','Party','Traditional','Outdoor','Work'
+  ));
+create table if not exists public.user_style_settings (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  learning_prompt text not null default '',
+  updated_at timestamptz not null default now()
+);
+alter table public.user_style_settings enable row level security;
+drop policy if exists "Users manage their own style settings" on public.user_style_settings;
+create policy "Users manage their own style settings" on public.user_style_settings
+  for all to authenticated
+  using ((select auth.uid()) = user_id)
+  with check ((select auth.uid()) = user_id);
+grant select, insert, update, delete on public.user_style_settings to authenticated;
