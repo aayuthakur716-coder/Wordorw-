@@ -10,7 +10,14 @@ import {
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL || 'https://egcwdsswisgjoyvgudao.supabase.co';
 const SUPABASE_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
-const supabase = SUPABASE_KEY ? createClient(SUPABASE_URL, SUPABASE_KEY) : null;
+const supabase = SUPABASE_KEY ? createClient(SUPABASE_URL, SUPABASE_KEY, {
+  auth: {
+    persistSession: true,
+    autoRefreshToken: true,
+    detectSessionInUrl: true,
+    storage: window.localStorage
+  }
+}) : null;
 const BUCKET = 'closet-images';
 const categories = ['All','Tops','Bottoms','Shoes','Outerwear','Full body','Accessories'];
 const itemTypes = ['T-shirt','Shirt','Polo shirt','Jeans','Trousers','Shorts','Shoes','Sneakers','Boots','Sandals','Jacket','Leather jacket','Hoodie','Sweatshirt','Sweater','Coat','Blazer','Dress','Kurta','Accessories','Other'];
@@ -24,7 +31,8 @@ const fallbackImage = 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/s
 function App() {
   const [session,setSession] = useState(null);
   const [authMode,setAuthMode] = useState('login');
-  const [email,setEmail] = useState('');
+  const [rememberEmail,setRememberEmail] = useState(true);
+  const [email,setEmail] = useState(()=>localStorage.getItem('wordorw-login-email') || '');
   const [password,setPassword] = useState('');
   const [authBusy,setAuthBusy] = useState(false);
   const [authError,setAuthError] = useState('');
@@ -74,12 +82,22 @@ function App() {
   }
   async function signIn(e) {
     e.preventDefault(); setAuthError(''); setAuthBusy(true);
-    const result = authMode === 'signup'
-      ? await supabase.auth.signUp({email,password})
-      : await supabase.auth.signInWithPassword({email,password});
+    if (rememberEmail) localStorage.setItem('wordorw-login-email',email.trim());
+    else localStorage.removeItem('wordorw-login-email');
+    const mode = authMode;
+    const result = mode === 'signup'
+      ? await supabase.auth.signUp({email:email.trim(),password,options:{emailRedirectTo:window.location.origin}})
+      : await supabase.auth.signInWithPassword({email:email.trim(),password});
     setAuthBusy(false);
     if (result.error) setAuthError(result.error.message);
-    else if (authMode === 'signup' && !result.data.session) setAuthError('Check your email to confirm your account, then sign in.');
+    else if (mode === 'signup' && !result.data.session) {
+      setAuthMode('login');
+      setPassword('');
+      setAuthError('Account created. Please confirm the email link, then sign in. Your email is saved here.');
+    } else if (mode === 'signup' && result.data.session) {
+      setAuthMode('login');
+      setPassword('');
+    }
   }
   async function signOut() { await supabase.auth.signOut(); }
   function resetAdd() {
@@ -178,7 +196,7 @@ function App() {
   }
 
   if (!supabase) return <div className="setup-screen"><div className="brand-mark">W<span>.</span></div><h1>Connect your wardrobe</h1><p>Add your Supabase publishable key to Vercel environment variables to activate sign-in and cloud storage.</p><code>VITE_SUPABASE_ANON_KEY</code></div>;
-  if (!session) return <main className="auth-screen"><div className="auth-card"><div className="brand-mark">W<span>.</span></div><p className="eyebrow">YOUR PERSONAL STYLE SPACE</p><h1>Your wardrobe,<br/><em>reimagined.</em></h1><p className="muted">Save what you own. Find new ways to wear it.</p><form onSubmit={signIn} className="auth-form"><label>Email<input type="email" required value={email} onChange={e=>setEmail(e.target.value)} placeholder="you@example.com"/></label><label>Password<input type="password" minLength="6" required value={password} onChange={e=>setPassword(e.target.value)} placeholder="At least 6 characters"/></label>{authError && <p className="error">{authError}</p>}<button className="primary full" disabled={authBusy}>{authBusy?'Please wait…':authMode==='signup'?'Create account':'Sign in'} <ArrowRight size={17}/></button></form><p className="switch-auth">{authMode==='signup'?'Already have an account?':'New to Wordorw?'} <button onClick={()=>{setAuthMode(authMode==='signup'?'login':'signup');setAuthError('')}}>{authMode==='signup'?'Sign in':'Create account'}</button></p><p className="tiny muted">Your closet is private to your account.</p></div></main>;
+  if (!session) return <main className="auth-screen"><div className="auth-card"><div className="brand-mark">W<span>.</span></div><p className="eyebrow">YOUR PERSONAL STYLE SPACE</p><h1>Your wardrobe,<br/><em>reimagined.</em></h1><p className="muted">Save what you own. Find new ways to wear it.</p><form onSubmit={signIn} className="auth-form"><label>Email<input type="email" required value={email} onChange={e=>setEmail(e.target.value)} placeholder="you@example.com"/></label><label>Password<input type="password" minLength="6" required autoComplete={authMode==='signup'?'new-password':'current-password'} value={password} onChange={e=>setPassword(e.target.value)} placeholder="At least 6 characters"/></label><label className="remember-row"><input type="checkbox" checked={rememberEmail} onChange={e=>setRememberEmail(e.target.checked)}/> Remember my email on this device</label>{authError && <p className="error">{authError}</p>}<button className="primary full" disabled={authBusy}>{authBusy?'Please wait…':authMode==='signup'?'Create account':'Sign in'} <ArrowRight size={17}/></button></form><p className="switch-auth">{authMode==='signup'?'Already have an account?':'New to Wordorw?'} <button onClick={()=>{setAuthMode(authMode==='signup'?'login':'signup');setAuthError('')}}>{authMode==='signup'?'Sign in':'Create account'}</button></p><p className="tiny muted">Your closet is private to your account.</p></div></main>;
 
   return <div className="app-shell">
     <header className="topbar"><button className="wordmark" onClick={()=>setTab('Home')}>W<span>.</span></button><div className="top-actions"><span className="welcome">YOUR STYLE, YOUR RULES</span><button className="icon-btn" title="Profile" onClick={()=>setTab('Profile')}><UserRound size={20}/></button><button className="icon-btn" title="Sign out" onClick={signOut}><LogOut size={19}/></button></div></header>
