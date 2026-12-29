@@ -12,3 +12,8 @@
 
 .remember-row{display:flex;align-items:center;gap:9px;font-size:13px;color:var(--muted);margin:2px 0 4px}
 .remember-row input{width:16px;height:16px;accent-color:#344b40}
+
+/* Free-text prompt for the AI Outfit Stylist */
+.style-situation{display:block;width:100%;min-height:125px;resize:vertical;margin-top:12px;border:1px solid var(--line);border-radius:13px;padding:14px;background:#fbfcf9;color:var(--ink);font:13px/1.65 'DM Sans',sans-serif;outline:0}
+.style-situation:focus{border-color:#879b82}
+.ai-reply{white-space:pre-wrap;font-size:13px;line-height:1.75;color:var(--ink);margin-top:18px}
