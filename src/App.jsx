@@ -89,8 +89,16 @@ function App() {
       ? await supabase.auth.signUp({email:email.trim(),password,options:{emailRedirectTo:window.location.origin}})
       : await supabase.auth.signInWithPassword({email:email.trim(),password});
     setAuthBusy(false);
-    if (result.error) setAuthError(result.error.message);
-    else if (mode === 'signup' && !result.data.session) {
+    if (result.error) {
+      const message = result.error.message || 'Something went wrong. Please try again.';
+      if (mode === 'signup' && /rate limit|too many requests/i.test(message)) {
+        setAuthMode('login');
+        setPassword('');
+        setAuthError('Supabase has temporarily limited confirmation emails. Your account may already have been created. Please check your inbox and spam folder for a confirmation link, then sign in. Do not create another account. If no email arrives, wait before requesting another confirmation email.');
+      } else {
+        setAuthError(message);
+      }
+    } else if (mode === 'signup' && !result.data.session) {
       setAuthMode('login');
       setPassword('');
       setAuthError('Account created. Please confirm the email link, then sign in. Your email is saved here.');
