@@ -9,3 +9,6 @@
 .prompt-examples .field-label{width:100%;margin-bottom:2px}
 .prompt-examples button{background:#eef1eb;color:#405440;border-radius:999px;padding:9px 12px;font-size:11px}
 .settings-view .planner-panel{margin-bottom:10px}
+
+.remember-row{display:flex;align-items:center;gap:9px;font-size:13px;color:var(--muted);margin:2px 0 4px}
+.remember-row input{width:16px;height:16px;accent-color:#344b40}
