@@ -30,8 +30,25 @@ Deno.serve(async (req: Request) => {
       status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
 
+    const supabaseUrl = Deno.env.get("SUPABASE_URL");
+    const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+    let storedKnowledge = "";
+    if (supabaseUrl && serviceRoleKey) {
+      const knowledgeResponse = await fetch(
+        supabaseUrl + "/rest/v1/wordorw_style_knowledge?select=title,category,content&active=eq.true&order=category.asc",
+        { headers: { "apikey": serviceRoleKey, "Authorization": "Bearer " + serviceRoleKey } },
+      );
+      if (!knowledgeResponse.ok) throw new Error("Could not load Wordorw saved style knowledge.");
+      const knowledgeRows = await knowledgeResponse.json();
+      storedKnowledge = Array.isArray(knowledgeRows)
+        ? knowledgeRows.map((row: any) => "[" + row.category + "] " + row.title + ": " + row.content).join("\n\n")
+        : "";
+    }
+
     const systemText = [
       "You are Wordorw's AI Outfit Stylist.",
+      "Use the following persistent Wordorw fashion knowledge loaded from Supabase as reusable guidance on every request:",
+      storedKnowledge || "Use the built-in fashion principles below if the knowledge table is temporarily unavailable.",
       "The wardrobe JSON is the complete list of clothes the user owns. Recommend only exact items from this list. Refer to each item by its exact name and type. Never invent owned items or claim an unlisted colour, fabric, fit or feature.",
       "Use the user's situation and selected style vibe to suggest one practical outfit. Consider audience, wear type and notes where relevant.",
       "Explain the outfit in simple language. Include a matching colour explanation based only on known colours; if colours are missing, say so and ask the user to fill them in rather than guessing.",
