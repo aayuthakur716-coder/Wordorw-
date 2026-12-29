@@ -58,6 +58,9 @@ function App() {
   const [styleSituation,setStyleSituation] = useState('');
   const [aiBusy,setAiBusy] = useState(false);
   const [aiReply,setAiReply] = useState('');
+  const [aiItems,setAiItems] = useState([]);
+  const [aiWearTip,setAiWearTip] = useState('');
+  const [aiColourTip,setAiColourTip] = useState('');
   const [aiError,setAiError] = useState('');
   const fileRef = useRef(null);
 
@@ -194,7 +197,7 @@ function App() {
   async function createAISuggestion() {
     const prompt = styleSituation.trim();
     if (!prompt || aiBusy) return;
-    setAiBusy(true); setAiError(''); setAiReply('');
+    setAiBusy(true); setAiError(''); setAiReply(''); setAiItems([]); setAiWearTip(''); setAiColourTip('');
     try {
       const {data,error} = await supabase.functions.invoke('wordorw-stylist', {
         body: {
@@ -210,7 +213,12 @@ function App() {
       });
       if (error) throw error;
       if (data?.error) throw new Error(data.error);
-      setAiReply(data?.reply || 'I could not create a suggestion. Please try again.');
+      const result = data?.recommendation || {};
+      const validItems = (Array.isArray(result.items) ? result.items : []).filter(entry => items.some(item => item.id === entry.id)).slice(0,4);
+      setAiItems(validItems.map(entry => ({...items.find(item => item.id === entry.id), role:entry.role || 'Wear'})));
+      setAiWearTip(typeof result.wear_tip === 'string' ? result.wear_tip : '');
+      setAiColourTip(typeof result.colour_tip === 'string' ? result.colour_tip : '');
+      setAiReply(data?.reply || '');
     } catch (err) {
       let message = err?.message || 'The AI stylist is temporarily unavailable. Please try again.';
       try {
@@ -244,7 +252,7 @@ function App() {
         {visibleItems.length ? <div className="clothes-grid">{visibleItems.map(item=><article className="clothing-card" key={item.id}><div className="clothing-photo"><img src={imageUrls[item.id] || fallbackImage} alt={item.name}/><button className="delete-btn" onClick={()=>deleteItem(item)} title="Delete item"><Trash2 size={15}/></button></div><div className="clothing-meta"><strong>{item.name}</strong><span>{item.item_type || item.category} · {item.color || 'Colour not set'}</span><span>{item.size ? 'Size '+item.size+' · ' : ''}{item.wear_type || 'Casual'} · {item.audience || 'Both'}</span></div></article>)}</div> : <div className="empty-state"><div className="empty-icon"><Shirt size={32}/></div><h3>{items.length?'No pieces in this category':'Your closet is waiting'}</h3><p>{items.length?'Try another filter or search term.':'Add a photo of a shirt, jacket, shoes or anything you own.'}</p><button className="primary" onClick={resetAdd}><Plus size={17}/> Add your first piece</button></div>}
       </section>}
       {tab==='Planner' && <section className="planner-view"><div className="page-heading"><div><p className="eyebrow">AI OUTFIT STYLIST</p><h1>What’s the plan?</h1><p className="muted">Describe your situation. AI will style clothes from your closet.</p></div><span className="round-spark"><Sparkles/></span></div><div className="planner-panel"><label className="field-label" htmlFor="style-situation">DESCRIBE YOUR SITUATION</label><textarea id="style-situation" className="style-situation" value={styleSituation} onChange={e=>setStyleSituation(e.target.value)} placeholder="Example: I’m going to college tomorrow. I want a comfortable, clean outfit. The weather may be warm…" /><label className="field-label space-top">CHOOSE A STYLE VIBE (OPTIONAL)</label><div className="style-pills">{styles.map(s=><button key={s} className={style===s?'selected':''} onClick={()=>setStyle(s)}>{s}</button>)}</div><button className="primary wide" onClick={createAISuggestion} disabled={!items.length||!styleSituation.trim()||aiBusy}>{aiBusy?<><LoaderCircle className="spin" size={18}/> Creating your outfit…</>:<><Sparkles size={18}/> Suggest clothes with AI</>}</button>{!items.length&&<p className="hint">Add clothing pieces to your closet first. AI needs your saved clothes to make suggestions.</p>}{aiError&&<p className="error">{aiError}</p>}</div>
-        {aiReply && <div className="look-result"><div className="look-title"><div><p className="eyebrow">YOUR AI OUTFIT SUGGESTION</p><h2>Styled from your closet</h2></div><span className="round-spark"><WandSparkles/></span></div><div className="ai-reply">{aiReply}</div><p className="hint">Suggestions are based on clothing details saved in your closet and your style-learning prompt.</p></div>}
+        {(aiItems.length || aiWearTip || aiColourTip || aiReply) && <div className="look-result"><div className="look-title"><div><p className="eyebrow">YOUR AI OUTFIT</p><h2>Wear this combination</h2></div><span className="round-spark"><WandSparkles/></span></div>{aiItems.length>0 && <div className="ai-outfit-grid">{aiItems.map(item=><div className="ai-outfit-item" key={item.id}><img src={imageUrls[item.id]||fallbackImage} alt={item.name}/><div><strong>{item.name}</strong><small>{item.role}</small></div></div>)}</div>}{aiColourTip && <p className="ai-short-tip"><strong>Colour:</strong> {aiColourTip}</p>}{aiWearTip && <p className="ai-short-tip"><strong>How to wear:</strong> {aiWearTip}</p>}{aiReply && <p className="ai-short-tip">{aiReply}</p>}<p className="hint">Selected from your saved closet items.</p></div>}
         <div className="note-strip"><Sparkles size={20}/><span>AI checks your saved clothing types, colours, occasions and notes before suggesting an outfit.</span></div>
       </section>}
       {tab==='Settings' && <section className="settings-view"><div className="page-heading"><div><p className="eyebrow">LEARN & EXPLORE</p><h1>Style settings</h1><p className="muted">Teach your stylist what you want to learn.</p></div><span className="round-spark"><Sparkles/></span></div><div className="planner-panel"><label className="field-label">YOUR STYLE-LEARNING PROMPT</label><p className="settings-help">Write what you want the stylist to teach you: new trends, colour pairings, clothing types, styling ideas and outfit inspiration.</p><textarea className="style-prompt" value={stylePrompt} onChange={e=>{setStylePrompt(e.target.value);setPromptSaved(false);}} placeholder="Example: Teach me current streetwear trends and colour combinations…"/><div className="prompt-examples"><span className="field-label">TRY A STARTER PROMPT</span><button type="button" onClick={()=>{setStylePrompt('Teach me current streetwear trends, trending colours and easy outfit combinations using my own wardrobe. Explain each look in simple steps.');setPromptSaved(false);}}>Streetwear trends</button><button type="button" onClick={()=>{setStylePrompt('Teach me colour theory for outfits. Show which colours work together and build combinations using clothes saved in my closet.');setPromptSaved(false);}}>Colour combinations</button><button type="button" onClick={()=>{setStylePrompt('Teach me how to style my jackets, shirts, hoodies and shoes for casual, formal, college and party situations using only my closet.');setPromptSaved(false);}}>How to style my clothes</button></div><button className="primary wide" disabled={settingsBusy||!stylePrompt.trim()} onClick={async()=>{setSettingsBusy(true);const {error}=await supabase.from('user_style_settings').upsert({user_id:session.user.id,learning_prompt:stylePrompt.trim(),updated_at:new Date().toISOString()});setSettingsBusy(false);if(!error)setPromptSaved(true);}}>{settingsBusy?'Saving…':promptSaved?<><Check size={17}/> Prompt saved</>:<><Bookmark size={17}/> Save learning prompt</>}</button><p className="hint">Your prompt is saved to your account. The AI Outfit Stylist uses this saved prompt when it recommends clothes and explains colour combinations.</p></div><button className="secondary wide" onClick={()=>setTab('Profile')}>Back to profile</button></section>}
