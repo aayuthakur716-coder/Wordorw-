@@ -212,7 +212,14 @@ function App() {
       if (data?.error) throw new Error(data.error);
       setAiReply(data?.reply || 'I could not create a suggestion. Please try again.');
     } catch (err) {
-      setAiError(err.message || 'The AI stylist is temporarily unavailable. Please try again.');
+      let message = err?.message || 'The AI stylist is temporarily unavailable. Please try again.';
+      try {
+        if (err?.context && typeof err.context.json === 'function') {
+          const detail = await err.context.json();
+          if (detail?.error) message = detail.error;
+        }
+      } catch (_) {}
+      setAiError(message);
     } finally { setAiBusy(false); }
   }
 
