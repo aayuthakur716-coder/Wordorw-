@@ -77,3 +77,12 @@ create policy "Users manage their own style settings" on public.user_style_setti
   using ((select auth.uid()) = user_id)
   with check ((select auth.uid()) = user_id);
 grant select, insert, update, delete on public.user_style_settings to authenticated;
+
+
+alter table public.wardrobe_items
+  add column if not exists audience text not null default 'Both';
+alter table public.wardrobe_items
+  drop constraint if exists wardrobe_items_audience_check;
+alter table public.wardrobe_items
+  add constraint wardrobe_items_audience_check
+  check (audience in ('Girls','Boys','Both'));
