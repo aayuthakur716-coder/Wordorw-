@@ -41,6 +41,7 @@ function App() {
   const [activeCategory,setActiveCategory] = useState('All');
   const [query,setQuery] = useState('');
   const [modal,setModal] = useState('');
+  const [editingItem,setEditingItem] = useState(null);
   const [selectedFile,setSelectedFile] = useState(null);
   const [preview,setPreview] = useState('');
   const [processed,setProcessed] = useState(null);
@@ -115,7 +116,17 @@ function App() {
   }
   async function signOut() { await supabase.auth.signOut(); }
   function resetAdd() {
+    setEditingItem(null);
     setSelectedFile(null); setPreview(''); setProcessed(null); setForm({name:'',category:'Tops',itemType:'T-shirt',size:'',color:'',wearType:'Casual',audience:'Both',notes:''}); setFormError(''); setModal('add');
+  }
+  function openEdit(item) {
+    setEditingItem(item);
+    setSelectedFile(null);
+    setProcessed(null);
+    setPreview(imageUrls[item.id] || '');
+    setForm({name:item.name || '',category:item.category || 'Tops',itemType:item.item_type || 'T-shirt',size:item.size || '',color:item.color || '',wearType:item.wear_type || 'Casual',audience:item.audience || 'Both',notes:item.notes || ''});
+    setFormError('');
+    setModal('edit');
   }
   function onFile(file) {
     if (!file) return;
@@ -136,22 +147,47 @@ function App() {
   }
   async function saveClothing(e) {
     e.preventDefault();
-    if (!selectedFile || !form.name.trim()) { setFormError('Add a photo and item name first.'); return; }
+    if ((!editingItem && !selectedFile) || !form.name.trim()) {
+      setFormError(editingItem ? 'Add an item name first.' : 'Add a photo and item name first.');
+      return;
+    }
     setUploading(true); setFormError('');
+    let uploadedPath = '';
     try {
-      const file = processed || selectedFile;
-      const ext = processed ? 'png' : (selectedFile.type.split('/')[1] || 'jpg').replace('jpeg','jpg');
-      const path = session.user.id + '/' + crypto.randomUUID() + '.' + ext;
-      const {error:upErr} = await supabase.storage.from(BUCKET).upload(path,file,{contentType:processed?'image/png':selectedFile.type,upsert:false});
-      if (upErr) throw upErr;
-      const {data,error:dbErr} = await supabase.from('wardrobe_items').insert({
-        user_id:session.user.id,name:form.name.trim(),category:form.category,item_type:form.itemType,size:form.size.trim() || null,wear_type:form.wearType,audience:form.audience,color:form.color.trim() || null,
-        notes:form.notes.trim() || null,image_path:path
-      }).select().single();
-      if (dbErr) { await supabase.storage.from(BUCKET).remove([path]); throw dbErr; }
-      setItems(prev => [data,...prev]); setModal(''); setTab('Closet');
-    } catch(err) { setFormError(err.message || 'Could not save this item.'); }
-    finally { setUploading(false); }
+      let imagePath = editingItem?.image_path;
+      if (selectedFile) {
+        const file = processed || selectedFile;
+        const ext = processed ? 'png' : (selectedFile.type.split('/')[1] || 'jpg').replace('jpeg','jpg');
+        uploadedPath = session.user.id + '/' + crypto.randomUUID() + '.' + ext;
+        const {error:upErr} = await supabase.storage.from(BUCKET).upload(uploadedPath,file,{contentType:processed?'image/png':selectedFile.type,upsert:false});
+        if (upErr) throw upErr;
+        imagePath = uploadedPath;
+      }
+      const values = {
+        name:form.name.trim(),category:form.category,item_type:form.itemType,
+        size:form.size.trim() || null,wear_type:form.wearType,audience:form.audience,
+        color:form.color.trim() || null,notes:form.notes.trim() || null,image_path:imagePath
+      };
+      let data, dbErr;
+      if (editingItem) {
+        const result = await supabase.from('wardrobe_items').update(values)
+          .eq('id',editingItem.id).eq('user_id',session.user.id).select().single();
+        data = result.data; dbErr = result.error;
+      } else {
+        const result = await supabase.from('wardrobe_items').insert({...values,user_id:session.user.id}).select().single();
+        data = result.data; dbErr = result.error;
+      }
+      if (dbErr) throw dbErr;
+      if (editingItem && uploadedPath && editingItem.image_path) {
+        await supabase.storage.from(BUCKET).remove([editingItem.image_path]);
+      }
+      setItems(prev => editingItem ? prev.map(item=>item.id===data.id?data:item) : [data,...prev]);
+      setImageUrls(prev => uploadedPath ? {...prev,[data.id]:preview} : prev);
+      setModal(''); setEditingItem(null); setTab('Closet');
+    } catch(err) {
+      if (uploadedPath) await supabase.storage.from(BUCKET).remove([uploadedPath]);
+      setFormError(err.message || 'Could not save this item.');
+    } finally { setUploading(false); }
   }
   async function signedImage(path) {
     const {data,error} = await supabase.storage.from(BUCKET).createSignedUrl(path,3600);
@@ -272,7 +308,7 @@ function App() {
         <div className="page-heading"><div><p className="eyebrow">THE GOOD STUFF</p><h1>Your closet</h1><p className="muted">{items.length} pieces, endless combinations.</p></div><button className="primary" onClick={resetAdd}><Plus size={18}/> Add piece</button></div>
         <div className="searchbar"><Search size={18}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search your clothes…"/><SlidersHorizontal size={18}/></div>
         <div className="category-tabs">{categories.map(c=><button key={c} className={activeCategory===c?'active':''} onClick={()=>setActiveCategory(c)}>{c}</button>)}</div>
-        {visibleItems.length ? <div className="clothes-grid">{visibleItems.map(item=><article className="clothing-card" key={item.id}><div className="clothing-photo"><img src={imageUrls[item.id] || fallbackImage} alt={item.name}/><button className="delete-btn" onClick={()=>deleteItem(item)} title="Delete item"><Trash2 size={15}/></button></div><div className="clothing-meta"><strong>{item.name}</strong><span>{item.item_type || item.category} · {item.color || 'Colour not set'}</span><span>{item.size ? 'Size '+item.size+' · ' : ''}{item.wear_type || 'Casual'} · {item.audience || 'Both'}</span></div></article>)}</div> : <div className="empty-state"><div className="empty-icon"><Shirt size={32}/></div><h3>{items.length?'No pieces in this category':'Your closet is waiting'}</h3><p>{items.length?'Try another filter or search term.':'Add a photo of a shirt, jacket, shoes or anything you own.'}</p><button className="primary" onClick={resetAdd}><Plus size={17}/> Add your first piece</button></div>}
+        {visibleItems.length ? <div className="clothes-grid">{visibleItems.map(item=><article className="clothing-card" key={item.id} role="button" tabIndex={0} aria-label={`Edit ${item.name}`} onClick={()=>openEdit(item)} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openEdit(item);}}}><div className="clothing-photo"><img src={imageUrls[item.id] || fallbackImage} alt={item.name}/><span className="edit-hint">Edit</span><button className="delete-btn" onClick={e=>{e.stopPropagation();deleteItem(item);}} title="Delete item" aria-label="Delete item"><Trash2 size={15}/></button></div><div className="clothing-meta"><strong>{item.name}</strong><span>{item.item_type || item.category} · {item.color || 'Colour not set'}</span><span>{item.size ? 'Size '+item.size+' · ' : ''}{item.wear_type || 'Casual'} · {item.audience || 'Both'}</span><span className="card-edit-label">Tap to edit</span></div></article>)}</div> : <div className="empty-state"><div className="empty-icon"><Shirt size={32}/></div><h3>{items.length?'No pieces in this category':'Your closet is waiting'}</h3><p>{items.length?'Try another filter or search term.':'Add a photo of a shirt, jacket, shoes or anything you own.'}</p><button className="primary" onClick={resetAdd}><Plus size={17}/> Add your first piece</button></div>}
       </section>}
       {tab==='Planner' && <section className="planner-view"><div className="page-heading"><div><p className="eyebrow">AI OUTFIT STYLIST</p><h1>What’s the plan?</h1><p className="muted">Describe your situation. AI will style clothes from your closet.</p></div><span className="round-spark"><Sparkles/></span></div><div className="planner-panel"><label className="field-label" htmlFor="style-situation">DESCRIBE YOUR SITUATION</label><textarea id="style-situation" className="style-situation" value={styleSituation} onChange={e=>setStyleSituation(e.target.value)} placeholder="Example: I’m going to college tomorrow. I want a comfortable, clean outfit. The weather may be warm…" /><label className="field-label space-top">CHOOSE A STYLE VIBE (OPTIONAL)</label><div className="style-pills">{styles.map(s=><button key={s} className={style===s?'selected':''} onClick={()=>setStyle(s)}>{s}</button>)}</div><button className="primary wide" onClick={createAISuggestion} disabled={!items.length||!styleSituation.trim()||aiBusy}>{aiBusy?<><LoaderCircle className="spin" size={18}/> Creating your outfit…</>:<><Sparkles size={18}/> Suggest clothes with AI</>}</button>{!items.length&&<p className="hint">Add clothing pieces to your closet first. AI needs your saved clothes to make suggestions.</p>}{aiError&&<p className="error">{aiError}</p>}</div>
         {(aiItems.length || aiWearTip || aiColourTip || aiReply) && <div className="look-result"><div className="look-title"><div><p className="eyebrow">YOUR AI OUTFIT</p><h2>Wear this combination</h2></div><span className="round-spark"><WandSparkles/></span></div>{aiItems.length>0 && <div className="ai-outfit-grid">{aiItems.map(item=><div className="ai-outfit-item" key={item.id}><img src={imageUrls[item.id]||fallbackImage} alt={item.name}/><div><strong>{item.name}</strong><small>{item.role}</small></div></div>)}</div>}{aiColourTip && <p className="ai-short-tip"><strong>Colour:</strong> {aiColourTip}</p>}{aiWearTip && <p className="ai-short-tip"><strong>How to wear:</strong> {aiWearTip}</p>}{aiReply && <p className="ai-short-tip">{aiReply}</p>}<p className="hint">Selected from your saved closet items.</p><button className="primary wide" onClick={saveAISuggestion} disabled={!aiItems.length||aiSaving||aiSaved}>{aiSaving?'Saving style…':aiSaved?<><Check size={17}/> Saved to Profile</>:<><Bookmark size={17}/> Save style</>}</button></div>}
@@ -282,7 +318,7 @@ function App() {
       {tab==='Profile' && <section className="profile-view"><p className="eyebrow">YOUR ACCOUNT</p><h1>Profile</h1><div className="profile-card"><div className="avatar">{(session.user.email||'W')[0].toUpperCase()}</div><div><strong>{session.user.email}</strong><span>Wordorw member</span></div></div><div className="settings-row"><span>Wardrobe pieces</span><strong>{items.length}</strong></div><div className="settings-row"><span>Saved outfits</span><strong>{outfits.length}</strong></div><div className="saved-styles-section"><div className="section-heading"><div><p className="eyebrow">YOUR COLLECTION</p><h2>Saved Styles</h2></div></div>{outfits.length ? <div className="profile-saved-styles">{outfits.map(outfit=>{const savedItems=(outfit.item_ids||[]).map(id=>items.find(item=>item.id===id)).filter(Boolean);return <div className="profile-saved-card" key={outfit.id}><div className="profile-saved-card-head"><div className="profile-saved-copy"><strong>{outfit.title}</strong><small>{outfit.situation} · {outfit.style}</small></div><button className="saved-style-remove" onClick={()=>deleteSavedOutfit(outfit)} aria-label="Remove saved style"><Trash2 size={15}/> Remove</button></div><div className="profile-saved-photos">{savedItems.slice(0,5).map(item=><div className="profile-saved-thumb" key={item.id}><img src={imageUrls[item.id]||fallbackImage} alt={item.name}/><span>{item.name}</span></div>)}</div></div>})}</div> : <p className="hint">Your saved AI outfits will appear here.</p>}</div><button className="secondary wide" onClick={()=>setTab('Settings')}><Sparkles size={17}/> Style learning settings</button><button className="secondary wide" onClick={signOut}><LogOut size={17}/> Sign out</button></section>}
     </main>
     <nav className="bottom-nav"><button className={tab==='Home'?'active':''} onClick={()=>setTab('Home')}><span>⌂</span>Home</button><button className={tab==='Closet'?'active':''} onClick={()=>setTab('Closet')}><Shirt size={21}/>Closet</button><button className="nav-add" onClick={resetAdd}><Plus size={27}/></button><button className={tab==='Planner'?'active':''} onClick={()=>setTab('Planner')}><WandSparkles size={20}/>Style</button><button className={tab==='Profile'?'active':''} onClick={()=>setTab('Profile')}><UserRound size={20}/>Profile</button></nav>
-    {modal==='add' && <div className="modal-backdrop" onClick={()=>setModal('')}><div className="add-modal" onClick={e=>e.stopPropagation()}><div className="modal-head"><div><p className="eyebrow">GROW YOUR CLOSET</p><h2>Add a clothing piece</h2></div><button className="icon-btn" onClick={()=>setModal('')}><X/></button></div><form onSubmit={saveClothing}><input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={e=>onFile(e.target.files?.[0])}/>{preview?<div className="upload-preview"><img src={preview} alt="Clothing preview"/><button type="button" className="change-photo" onClick={()=>fileRef.current?.click()}>Change photo</button></div>:<button type="button" className="upload-zone" onClick={()=>fileRef.current?.click()}><Upload size={28}/><strong>Choose a clothing photo</strong><span>JPG, PNG or WEBP · up to 10 MB</span></button>}{selectedFile && <div className="remove-tools"><span>{processed?'Transparent background ready':'Want a clean cutout?'}</span><button type="button" className="secondary small" onClick={cutout} disabled={removing}>{removing?<><LoaderCircle className="spin" size={15}/> Removing…</>:<><WandSparkles size={15}/> Remove background</>}</button></div>}<div className="form-grid"><label>Item name<input required value={form.name} onChange={e=>setForm({...form,name:e.target.value})} placeholder="e.g. Black relaxed tee"/></label><label>Wardrobe category<select value={form.category} onChange={e=>setForm({...form,category:e.target.value})}>{categories.filter(c=>c!=='All').map(c=><option key={c}>{c}</option>)}</select></label><label>Clothing type<select value={form.itemType} onChange={e=>setForm({...form,itemType:e.target.value})}>{itemTypes.map(t=><option key={t}>{t}</option>)}</select></label><label>Colour<input value={form.color} onChange={e=>setForm({...form,color:e.target.value})} placeholder="e.g. Black"/></label><label>Size<input value={form.size} onChange={e=>setForm({...form,size:e.target.value})} placeholder="e.g. M, 32, UK 8"/></label><label>Wear type<select value={form.wearType} onChange={e=>setForm({...form,wearType:e.target.value})}>{wearTypes.map(t=><option key={t}>{t}</option>)}</select></label><label>Who can wear it?<select value={form.audience} onChange={e=>setForm({...form,audience:e.target.value})}><option value="Girls">Girls</option><option value="Boys">Boys</option><option value="Both">Both</option></select></label><label>Notes (optional)<input value={form.notes} onChange={e=>setForm({...form,notes:e.target.value})} placeholder="Fit, fabric, details…"/></label></div>{formError&&<p className="error">{formError}</p>}<button className="primary wide" disabled={uploading||!selectedFile}>{uploading?<><LoaderCircle className="spin" size={17}/> Saving…</>:<><Plus size={18}/> Save to my closet</>}</button><p className="tiny muted">Photos are stored privately in your Supabase account.</p></form></div></div>}
+    {(modal==='add' || modal==='edit') && <div className="modal-backdrop" onClick={()=>{setModal('');setEditingItem(null);}}><div className="add-modal" onClick={e=>e.stopPropagation()}><div className="modal-head"><div><p className="eyebrow">{editingItem?'UPDATE YOUR CLOSET':'GROW YOUR CLOSET'}</p><h2>{editingItem?'Edit clothing piece':'Add a clothing piece'}</h2></div><button className="icon-btn" onClick={()=>setModal('')}><X/></button></div><form onSubmit={saveClothing}><input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={e=>onFile(e.target.files?.[0])}/>{preview?<div className="upload-preview"><img src={preview} alt="Clothing preview"/><button type="button" className="change-photo" onClick={()=>fileRef.current?.click()}>{editingItem?'Upload new image':'Change photo'}</button></div>:<button type="button" className="upload-zone" onClick={()=>fileRef.current?.click()}><Upload size={28}/><strong>Choose a clothing photo</strong><span>JPG, PNG or WEBP · up to 10 MB</span></button>}{selectedFile && <div className="remove-tools"><span>{processed?'Transparent background ready':'Want a clean cutout?'}</span><button type="button" className="secondary small" onClick={cutout} disabled={removing}>{removing?<><LoaderCircle className="spin" size={15}/> Removing…</>:<><WandSparkles size={15}/> Remove background</>}</button></div>}<div className="form-grid"><label>Item name<input required value={form.name} onChange={e=>setForm({...form,name:e.target.value})} placeholder="e.g. Black relaxed tee"/></label><label>Wardrobe category<select value={form.category} onChange={e=>setForm({...form,category:e.target.value})}>{categories.filter(c=>c!=='All').map(c=><option key={c}>{c}</option>)}</select></label><label>Clothing type<select value={form.itemType} onChange={e=>setForm({...form,itemType:e.target.value})}>{itemTypes.map(t=><option key={t}>{t}</option>)}</select></label><label>Colour<input value={form.color} onChange={e=>setForm({...form,color:e.target.value})} placeholder="e.g. Black"/></label><label>Size<input value={form.size} onChange={e=>setForm({...form,size:e.target.value})} placeholder="e.g. M, 32, UK 8"/></label><label>Wear type<select value={form.wearType} onChange={e=>setForm({...form,wearType:e.target.value})}>{wearTypes.map(t=><option key={t}>{t}</option>)}</select></label><label>Who can wear it?<select value={form.audience} onChange={e=>setForm({...form,audience:e.target.value})}><option value="Girls">Girls</option><option value="Boys">Boys</option><option value="Both">Both</option></select></label><label>Notes (optional)<input value={form.notes} onChange={e=>setForm({...form,notes:e.target.value})} placeholder="Fit, fabric, details…"/></label></div>{formError&&<p className="error">{formError}</p>}<button className="primary wide" disabled={uploading||(!editingItem&&!selectedFile)}>{uploading?<><LoaderCircle className="spin" size={17}/> Saving…</>:editingItem?<><Check size={18}/> Save changes</>:<><Plus size={18}/> Save to my closet</>}</button><p className="tiny muted">Photos are stored privately in your Supabase account.</p></form></div></div>}
   </div>;
 }
 export default App;
